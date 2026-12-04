@@ -110,6 +110,60 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     Path(ass).write_text(cabecalho + "\n".join(eventos) + "\n", encoding="utf-8")
 
 
+def fmt_srt(t):
+    ms = int(round(t * 1000))
+    h, ms = divmod(ms, 3600000)
+    m, ms = divmod(ms, 60000)
+    s, ms = divmod(ms, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def preparar_cenas(cfg, base, tmp):
+    """Modo automático: cada cena = visual + áudio de narração + texto da legenda.
+
+    A duração da cena é a do áudio + respiro; as legendas são fatiadas em
+    blocos de até 3 palavras distribuídos pelo tempo da fala. Palavras entre
+    *asteriscos* ficam amarelas.
+    """
+    respiro = float(cfg.get("respiro", 0.35))
+    clipes, audios, srt, t = [], [], [], 0.0
+    for i, cena in enumerate(cfg["cenas"]):
+        audio = cena.get("audio")
+        fala = duracao(base / audio) if audio else 0.0
+        dur = float(cena.get("duracao") or (fala + respiro) or 4)
+        clipes.append({"arquivo": cena["visual"], "duracao": dur, "zoom": cena.get("zoom", True)})
+        if audio:
+            # áudio da cena preenchido com silêncio até a duração da cena
+            a = tmp / f"a{i:03d}.wav"
+            run(["ffmpeg", "-y", "-i", base / audio, "-af", f"apad=whole_dur={dur}",
+                 "-t", f"{dur}", "-ar", "48000", "-ac", "2", a])
+        else:
+            a = tmp / f"a{i:03d}.wav"
+            run(["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+                 "-t", f"{dur}", a])
+        audios.append(a)
+        palavras = (cena.get("legenda") or "").split()
+        if palavras:
+            blocos = [palavras[j:j + 3] for j in range(0, len(palavras), 3)]
+            janela = (fala or dur) / len(palavras)
+            ini = t
+            for b in blocos:
+                fim = ini + janela * len(b)
+                srt.append((ini, fim, " ".join(b)))
+                ini = fim
+        t += dur
+    lista = tmp / "audios.txt"
+    lista.write_text("".join(f"file '{a}'\n" for a in audios))
+    narr = tmp / "narracao.wav"
+    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lista, "-c", "copy", narr])
+    srt_path = tmp / "auto.srt"
+    srt_path.write_text("\n".join(
+        f"{n}\n{fmt_srt(a)} --> {fmt_srt(b)}\n{txt}\n" for n, (a, b, txt) in enumerate(srt, 1)),
+        encoding="utf-8")
+    cfg = dict(cfg, clipes=clipes, narracao=str(narr), legendas=str(srt_path) if srt else None)
+    return cfg
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -120,6 +174,8 @@ def main():
         sys.exit("ffmpeg não encontrado.")
 
     tmp = Path(tempfile.mkdtemp(prefix="montagem-"))
+    if cfg.get("cenas"):
+        cfg = preparar_cenas(cfg, base, tmp)
     partes, total = [], 0.0
     for i, clipe in enumerate(cfg["clipes"]):
         p = tmp / f"p{i:03d}.mp4"

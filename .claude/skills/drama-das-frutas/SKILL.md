@@ -55,37 +55,39 @@ assets/                imagens, clipes, áudios gerados
 2. **Roteiro (Roteirista):** escreve `01-roteiro.md`.
 3. **Revisão do roteiro (Diretor):** dá uma nota de 0 a 10 com falhas e melhorias concretas.
    - Se a nota for **menor que 8**, o roteiro volta para o Roteirista com o feedback. São no máximo 2 voltas; na terceira, o Diretor decide e segue.
-4. **Ponto de aprovação do usuário:** mostre a logline, o elenco e as cenas em resumo. Pergunte se pode seguir. Pule esta etapa se o usuário pediu "faz tudo direto".
+4. **Sem pausa por padrão:** o fluxo segue direto. Só pare para aprovação se o usuário pedir ("me mostra o roteiro antes").
 5. **Design (Designer):** escreve `02-design.md`, com as fichas de personagem, os cenários e o prompt de imagem e de animação de cada cena.
 6. **Narração (Narrador):** escreve `03-narracao.md`. As etapas 5 e 6 podem rodar em paralelo.
 7. **Revisão de design e narração (Diretor):** mesmo critério da etapa 3 (nota menor que 8 volta para o cargo, no máximo 2 voltas).
 8. **Edição (Editor):** escreve `04-edicao.md`, `legendas.srt` e `montagem.json`.
 9. **Revisão final (Diretor):** escreve `05-revisao-final.md`, com o checklist completo, a nota final e os riscos.
-10. **Entrega:** mostre ao usuário o resumo do episódio, a pasta e os próximos passos.
+10. **Produção automática:** siga direto para a fase 2 abaixo, salvo se o usuário pediu "só o roteiro".
 
-## Produção real (opcional — gasta créditos)
+## Produção automática (fase 2 — gera mídia e gasta créditos)
 
-Só gere mídia se o usuário pedir ("gera", "produz", "faz o vídeo"). Antes, diga o que vai gerar: quantas imagens, quantos clipes e quantos segundos de voz.
+Roda **sozinha, logo depois da revisão final do roteiro**. Não há etapa manual. O passo a passo exato de cada cargo, com as ferramentas, os parâmetros e o estado em `producao.json`, está em **`references/producao.md`**: siga à risca.
 
-Com o conector **ElevenLabs** disponível:
-1. Crie um flow (`creative_create_flow`) e use o mesmo `flow_id` em tudo.
-   - **Formato 9:16 é um parâmetro, não um texto do prompt.** Os modelos ignoram "9:16" escrito no prompt; o padrão é 16:9. Antes de rodar cada nó de imagem, chame `creative_get_model_schema` e depois `creative_update_node` com `aspect_ratio: "9:16"`. Só então rode o nó com `creative_run_flow_nodes`. Testado com `gpt-image-2.5-sunburst`.
-   - **Geração de vídeo exige plano pago no ElevenLabs.** Se o plano não permitir, entregue as imagens e os prompts de animação para o usuário animar em Kling, Hailuo ou Veo.
-   - **Para baixar arquivos para `assets/`, peça permissão ao usuário.** O download por URL assinada pode ser bloqueado pela permissão automática da sessão. Sem download, o usuário baixa pelo link do flow.
-2. **Personagens primeiro:** gere a imagem de referência de cada personagem (`creative_generate_image`) com o prompt da ficha. Mostre ao usuário e fixe a escolhida.
-3. **Cenas:** gere cada imagem de cena usando a referência do personagem (`creative_edit_image` com `connect_from` na referência, para manter a consistência), sempre em 9:16.
-4. **Animação:** use `creative_generate_video` com a imagem da cena e o prompt de animação do Designer. Antes de vídeos longos, confirme com o usuário.
-5. **Narração:** use `creative_list_voices`, escolha a voz que bate com a direção do Narrador e gere a fala com `creative_generate_speech`, cena por cena ou em bloco.
-6. Acompanhe com `creative_get_flow_run_status` até tudo terminar. Nunca repita uma chamada de geração para "tentar de novo" sem avisar, porque cada chamada cobra créditos.
-7. Baixe os arquivos para `assets/`. O Editor então atualiza `montagem.json` e roda:
+1. **Produtor:** cria o flow e o `producao.json`, testa se vídeo com IA está liberado e calcula o custo com `estimate_only`.
+   - Na **primeira** execução da sessão, mostre o custo estimado e siga. Só pare se o usuário tiver pedido para confirmar gastos.
+2. **Designer:** gera os personagens de referência e depois as cenas, sempre com `aspect_ratio 9:16` no parâmetro e a referência do personagem ligada ao nó.
+3. **Narrador**, em paralelo: escolhe a voz e gera um áudio por cena.
+4. **Diretor:** revisa as imagens. As cenas reprovadas voltam ao Designer, em no máximo 1 rodada.
+5. **Editor:** cuida da animação, da música, do download e da montagem, e confere os frames do resultado.
+   - **Com vídeo IA liberado** (plano pago do ElevenLabs), cada cena vira um clipe animado.
+   - **Sem vídeo IA**, cada imagem ganha zoom lento cinematográfico. A legenda e a narração continuam sincronizadas.
+6. **Entrega:** `producoes/<episodio>/final.mp4`, o link do flow, os créditos gastos e a legenda sugerida para o post.
 
+Scripts usados pelo Editor:
 ```bash
+python3 .claude/skills/drama-das-frutas/scripts/baixar_assets.py producoes/<episodio>/downloads.json
 python3 .claude/skills/drama-das-frutas/scripts/montar_video.py producoes/<episodio>/montagem.json
 ```
 
-O script junta os clipes, a narração, a música e as legendas no estilo da série. O resultado sai em `producoes/<episodio>/final.mp4`.
-
-Sem conector, entregue o pacote para o usuário produzir em Kling, Veo, Hailuo ou Midjourney e montar no CapCut. Os arquivos já estão no formato certo para isso.
+**Fatos testados em 2026-12-04:**
+- Os modelos de imagem ignoram "9:16" escrito no prompt; o formato precisa ir no parâmetro.
+- Uma imagem custa cerca de 190 créditos; uma fala de cerca de 5 s custa cerca de 90.
+- A geração de vídeo exige plano pago.
+- O nó Sandbox não está disponível, então a montagem é feita localmente com ffmpeg.
 
 ## Regras do produtor
 
