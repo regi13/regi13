@@ -20,6 +20,9 @@ Todos os cargos leem e atualizam **`producao.json`**, que fica na pasta do epis�
 }
 ```
 
+## Dependências
+`pip install -r .claude/skills/drama-das-frutas/scripts/requirements.txt`. Na primeira execução, o modelo de profundidade (cerca de 100 MB) é baixado do Hugging Face com `HF_HUB_DISABLE_XET=1`; o script já define isso sozinho.
+
 ## Regras gerais (ElevenLabs)
 
 - **Use um flow só por episódio.** O produtor cria com `creative_create_flow` e grava o `flow_id`.
@@ -55,9 +58,23 @@ Para cada personagem, e depois para cada cena:
 - Para cada falha, aponte a cena e a correção do prompt. O Designer regera **só as cenas reprovadas**, em no máximo 1 rodada.
 
 ## 5. Editor — animação, música, download e montagem
-1. **Animação:**
-   - Se `video_ia_disponivel: true`, crie um nó `video-generation` para cada cena, ligado à imagem da cena (`start_frame`). Use o prompt de animação do `02-design.md`, com 5–6 s. Confirme o custo com `estimate_only` antes.
-   - Se for `false`, marque `video.status: "pulado"`. A montagem anima a imagem sozinha, com zoom lento (Ken Burns).
+1. **Animação.** Escolha a primeira opção disponível, nesta ordem:
+   - **a) Vídeo IA no ElevenLabs:** só se `video_ia_disponivel: true`, que exige plano pago. Crie um nó `video-generation` ligado à imagem da cena (`start_frame`), use o prompt de animação do `02-design.md` com 5–6 s e confirme o custo com `estimate_only` antes.
+   - **b) Wan 2.2 no Hugging Face (gratuito, cota diária de GPU):** use só nas **2–3 cenas-chave** (gancho e virada). Chame `dynamic_space(invoke, "zerogpu-aoti/wan2-2-fp8da-aoti-faster")` com `input_image` igual à URL da imagem e `prompt` igual ao prompt de animação, por 3,5–5 s.
+     - Se responder "invoke is disabled" ou estourar a cota, siga para a opção c.
+     - O download do vídeo do `*.hf.space` precisa desse host liberado na rede do ambiente.
+   - **c) Parallax 2.5D (gratuito, ilimitado, padrão):** não precisa fazer nada além de deixar a cena como imagem no `montagem.json`. O script de montagem roda `animar_parallax.py` sozinho. Ele estima a profundidade com IA, separa o personagem do fundo e move a câmera em 3D.
+     - Escolha o movimento por cena no campo `"mov"`, combinando com a emoção:
+       - `push_in`: tensão, aproximação;
+       - `pull_out`: solidão, revelação do ambiente;
+       - `pan_esq` / `pan_dir`: transição, olhar;
+       - `sobe`: esperança;
+       - `desce`: derrota;
+       - `orbita`: dúvida, vertigem;
+       - `drama`: revelação ou choque, com tremor.
+     - Os campos `"tremor": true` e `"flicker": true` reforçam o suspense.
+     - Varie o movimento entre cenas seguidas.
+   - Marque em `cenas[n].video.status` qual opção foi usada (`elevenlabs`, `wan`, `parallax`).
 2. **Música:** `creative_add_flow_node(node_type="music", model_id="eleven_music_v2_5", prompt=<clima da trilha>, model_parameters={"duration_seconds": <duração total>, "instrumental": true})`. Depois rode o nó com `generations_count=1`.
 3. **Download:** escreva `downloads.json` (lista de `{url, arquivo}`) com tudo que tem `status: ok`. Depois rode:
    `python3 .claude/skills/drama-das-frutas/scripts/baixar_assets.py producoes/<episodio>/downloads.json`
@@ -66,7 +83,7 @@ Para cada personagem, e depois para cada cena:
    ```json
    {"saida": "final.mp4", "musica": "assets/musica.mp3", "volume_musica": 0.12,
     "cenas": [{"visual": "assets/cena01.mp4 ou .png", "audio": "assets/narr01.mp3",
-               "legenda": "Ele achava que era só uma *mancha*", "zoom": true}]}
+               "legenda": "Ele achava que era só uma *mancha*", "mov": "push_in"}]}
    ```
    `python3 .claude/skills/drama-das-frutas/scripts/montar_video.py producoes/<episodio>/montagem.json`
 5. **Conferência:** extraia 3 frames com `ffmpeg -ss <t> -frames:v 1` e olhe. Verifique se a legenda está visível, se o formato é 1080x1920 e se a duração total está certa. Grave `final` em `producao.json`.

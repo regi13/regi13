@@ -19,6 +19,8 @@ from pathlib import Path
 W, H, FPS = 1080, 1920, 30
 AMARELO_ASS = "&H0000D4FF&"  # #FFD400 em BGR
 IMG_EXT = {".png", ".jpg", ".jpeg", ".webp"}
+# movimentos de câmera alternados quando a cena não define "mov"
+MOVS = ["push_in", "pan_esq", "orbita", "pan_dir", "sobe", "push_in", "drama"]
 
 
 def run(cmd):
@@ -131,7 +133,20 @@ def preparar_cenas(cfg, base, tmp):
         audio = cena.get("audio")
         fala = duracao(base / audio) if audio else 0.0
         dur = float(cena.get("duracao") or (fala + respiro) or 4)
-        clipes.append({"arquivo": cena["visual"], "duracao": dur, "zoom": cena.get("zoom", True)})
+        visual = cena["visual"]
+        if Path(visual).suffix.lower() in IMG_EXT and cena.get("mov", "push_in") != "zoom":
+            # imagem estática -> parallax 2.5D (profundidade por IA, gratuito)
+            animado = tmp / f"px{i:03d}.mp4"
+            cmd = [sys.executable, str(Path(__file__).with_name("animar_parallax.py")),
+                   str(base / visual), str(animado), "--mov", cena.get("mov", MOVS[i % len(MOVS)]),
+                   "--dur", f"{dur}"]
+            if cena.get("tremor"):
+                cmd.append("--tremor")
+            if cena.get("flicker"):
+                cmd.append("--flicker")
+            run(cmd)
+            visual = str(animado)
+        clipes.append({"arquivo": visual, "duracao": dur, "zoom": cena.get("zoom", True)})
         if audio:
             # áudio da cena preenchido com silêncio até a duração da cena
             a = tmp / f"a{i:03d}.wav"
