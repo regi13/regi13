@@ -70,12 +70,13 @@ Roda **sozinha, logo depois da revisão final do roteiro**. Não há etapa manua
 1. **Produtor:** cria o flow e o `producao.json`, testa se vídeo com IA está liberado e calcula o custo com `estimate_only`.
    - Na **primeira** execução da sessão, mostre o custo estimado e siga. Só pare se o usuário tiver pedido para confirmar gastos.
 2. **Designer:** gera os personagens de referência e depois as cenas, sempre com `aspect_ratio 9:16` no parâmetro e a referência do personagem ligada ao nó.
-3. **Narrador**, em paralelo: escolhe a voz e gera um áudio por cena.
+3. **Narrador**, em paralelo: entrega o `roteiro-de-gravacao.md`. **A voz é gravada pelo usuário,** então não gere voz.
 4. **Diretor:** revisa as imagens. As cenas reprovadas voltam ao Designer, em no máximo 1 rodada.
 5. **Editor:** cuida da animação, da música, do download e da montagem, e confere os frames do resultado.
    - **Com vídeo IA liberado** (plano pago do ElevenLabs), cada cena vira um clipe animado.
    - **Sem vídeo IA no ElevenLabs**, use **Wan 2.2 no Hugging Face**, de graça e com cota diária, nas cenas-chave. Nas demais cenas, use **parallax 2.5D**, também gratuito e ilimitado, feito com profundidade por IA e câmera 3D.
-6. **Entrega:** `producoes/<episodio>/final.mp4`, o link do flow, os créditos gastos e a legenda sugerida para o post.
+6. **Entrega 1:** mande a `previa.mp4` (sem voz) e o roteiro de gravação. Peça a narração, um arquivo por cena ou um arquivo único.
+7. **Entrega 2:** quando o áudio chegar, o Editor monta o `final.mp4` sincronizado. Entregue o vídeo, o link do flow, os créditos gastos e a legenda sugerida para o post.
 
 Scripts usados pelo Editor:
 ```bash
@@ -85,7 +86,7 @@ python3 .claude/skills/drama-das-frutas/scripts/montar_video.py producoes/<episo
 
 **Fatos testados em 2026-12-04:**
 - Os modelos de imagem ignoram "9:16" escrito no prompt; o formato precisa ir no parâmetro.
-- Uma imagem custa cerca de 190 créditos; uma fala de cerca de 5 s custa cerca de 90.
+- Uma imagem custa cerca de 190 créditos. A narração é gravada pelo usuário, sem custo.
 - A geração de vídeo exige plano pago.
 - O nó Sandbox não está disponível, então a montagem é feita localmente com ffmpeg.
 - O parallax 2.5D foi testado: cerca de 18 s de renderização por clipe de 5 s, em CPU.

@@ -128,11 +128,26 @@ def preparar_cenas(cfg, base, tmp):
     *asteriscos* ficam amarelas.
     """
     respiro = float(cfg.get("respiro", 0.35))
+    vel = float(cfg.get("palavras_por_segundo", 2.5))
+    cenas = cfg["cenas"]
+    nwords = [max(len(re.sub(r"\[[^\]]*\]", "", c.get("legenda") or "").split()), 1) for c in cenas]
+    completa = cfg.get("narracao_completa")
+    if completa:
+        # um áudio só com a narração inteira: divide o tempo pelas palavras de cada cena
+        total = duracao(base / completa)
+        falas = [total * n / sum(nwords) for n in nwords]
+    else:
+        falas = []
+        for c, n in zip(cenas, nwords):
+            if c.get("audio"):
+                falas.append(duracao(base / c["audio"]))
+            else:  # prévia sem voz: tempo estimado da fala
+                falas.append(n / vel)
     clipes, audios, srt, t = [], [], [], 0.0
-    for i, cena in enumerate(cfg["cenas"]):
-        audio = cena.get("audio")
-        fala = duracao(base / audio) if audio else 0.0
-        dur = float(cena.get("duracao") or (fala + respiro) or 4)
+    for i, cena in enumerate(cenas):
+        audio = None if completa else cena.get("audio")
+        fala = falas[i]
+        dur = float(cena.get("duracao") or (fala if completa else fala + respiro) or 4)
         visual = cena["visual"]
         if Path(visual).suffix.lower() in IMG_EXT and cena.get("mov", "push_in") != "zoom":
             # imagem estática -> parallax 2.5D (profundidade por IA, gratuito)
@@ -167,10 +182,14 @@ def preparar_cenas(cfg, base, tmp):
                 srt.append((ini, fim, " ".join(b)))
                 ini = fim
         t += dur
-    lista = tmp / "audios.txt"
-    lista.write_text("".join(f"file '{a}'\n" for a in audios))
     narr = tmp / "narracao.wav"
-    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lista, "-c", "copy", narr])
+    if completa:
+        run(["ffmpeg", "-y", "-i", base / completa, "-af", f"apad=whole_dur={t}", "-t", f"{t}",
+             "-ar", "48000", "-ac", "2", narr])
+    else:
+        lista = tmp / "audios.txt"
+        lista.write_text("".join(f"file '{a}'\n" for a in audios))
+        run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lista, "-c", "copy", narr])
     srt_path = tmp / "auto.srt"
     srt_path.write_text("\n".join(
         f"{n}\n{fmt_srt(a)} --> {fmt_srt(b)}\n{txt}\n" for n, (a, b, txt) in enumerate(srt, 1)),

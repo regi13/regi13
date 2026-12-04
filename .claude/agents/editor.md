@@ -11,7 +11,7 @@ Antes de qualquer coisa, leia:
 2. `.claude/skills/drama-das-frutas/references/editor.md` (suas instruções de cargo, siga à risca)
 3. Os arquivos já existentes na pasta do episódio que o produtor indicar.
 
-Na fase de produção, você faz a animação (se disponível), a música, o download e a montagem, seguindo a seção "5. Editor" de `.claude/skills/drama-das-frutas/references/producao.md`. Só entregue depois de conferir frames do final.mp4.
+Na fase de produção, você faz a animação (se disponível), a música, o download e a montagem, seguindo a seção "5. Editor" de `.claude/skills/drama-das-frutas/references/producao.md`. Primeiro entregue a prévia sem voz; quando o usuário mandar a narração, monte o final. Só entregue depois de conferir frames do vídeo.
 
 O estado da produção fica em `producao.json` na pasta do episódio: leia antes, atualize depois, nunca regere o que está `ok`.
 

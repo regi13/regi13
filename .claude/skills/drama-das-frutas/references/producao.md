@@ -11,10 +11,10 @@ Todos os cargos leem e atualizam **`producao.json`**, que fica na pasta do epis�
     {"n": 1,
      "imagem": {"node_id": "…", "generation_id": "…", "url": "…", "arquivo": "assets/cena01.png", "status": "ok"},
      "video":  {"node_id": "…", "url": "…", "arquivo": "assets/cena01.mp4", "status": "pulado"},
-     "audio":  {"node_id": "…", "url": "…", "arquivo": "assets/narr01.mp3", "status": "ok"},
+     "audio":  {"arquivo": "assets/narr01.mp3", "status": "aguardando_usuario"},
      "legenda": "Ele achava que era só uma *mancha*"}
   ],
-  "voz": {"voice_id": "…", "nome": "…", "modelo": "eleven_v3"},
+  "narracao": {"modo": "por_cena | completa", "status": "aguardando_usuario"},
   "musica": {"node_id": "…", "url": "…", "arquivo": "assets/musica.mp3", "status": "ok"},
   "final": "final.mp4"
 }
@@ -28,7 +28,7 @@ Todos os cargos leem e atualizam **`producao.json`**, que fica na pasta do epis�
 - **Use um flow só por episódio.** O produtor cria com `creative_create_flow` e grava o `flow_id`.
 - **Toda geração é assíncrona.** Depois de disparar, chame `creative_get_flow_run_status` até `all_completed` ou `has_failures`. As URLs dos arquivos vêm em `content_url` / `master_url`.
 - **Nunca dispare de novo uma geração que falhou sem registrar o motivo.** Tente de novo no máximo 1 vez, com o prompt ajustado.
-- **Use `generations_count: 1`** em imagem, voz e música. O fluxo é automático, sem escolha manual de variação.
+- **Use `generations_count: 1`** em imagem e música. O fluxo é automático, sem escolha manual de variação.
 - **Antes do lote, peça uma estimativa** com `estimate_only: true` e registre o custo previsto em `producao.json`.
 
 ## 1. Produtor (sessão principal)
@@ -45,13 +45,15 @@ Para cada personagem, e depois para cada cena:
 4. Veja o resultado com `creative_get_generations` (não gasta créditos). Se houver deformação grave (mãos, rosto, pele humana no lugar da fruta, texto na imagem), ajuste o prompt e gere de novo uma vez.
 5. Grave `node_id`, `generation_id`, `url` e `status` em `producao.json`.
 
-## 3. Narrador — voz
-1. Escolha a voz com `creative_list_voices(languages=["pt"], …)` a partir do perfil do `03-narracao.md`. Grave `voice_id` e o nome. Use a mesma voz no episódio todo.
-2. Para cada cena, crie e rode um nó de fala: `creative_generate_speech(flow_id, model_id="eleven_v3", voice_id, prompt=<texto da cena com tags [tenso], [sussurrando]…>, generations_count=1)`.
-   - Use os modelos `eleven_v3` / `eleven_v4`, que interpretam as tags. Em outros modelos, tire as tags.
-   - **Gere um áudio por cena,** e não o texto inteiro de uma vez. A montagem usa a duração de cada áudio para sincronizar imagem e legenda.
-3. Grave a URL de cada áudio em `cenas[n].audio`.
-4. Preencha `cenas[n].legenda` com o texto falado **sem as tags** e com a palavra-chave entre `*asteriscos*`.
+## 3. Narrador — roteiro de gravação (a voz é gravada pelo usuário)
+**Não gere voz no ElevenLabs.** O usuário grava a narração.
+1. Escreva `roteiro-de-gravacao.md` com:
+   - o perfil de voz: tom, ritmo e referência;
+   - para **cada cena**, o nome do arquivo (`narr01.mp3`, `narr02.mp3`…), o texto exato com as marcações de direção (`(sussurrado)`, `(pausa)`, **ênfase** em negrito) e a duração-alvo em segundos;
+   - o **texto corrido completo**, para quem preferir gravar tudo de uma vez;
+   - dicas de gravação: celular perto da boca, ambiente sem eco, 1 s de silêncio no início e no fim, formato mp3/m4a/wav.
+2. Preencha `cenas[n].legenda` em `producao.json` com o texto falado, **sem as marcações**, e a palavra-chave entre `*asteriscos*`.
+3. Marque `narracao.status: "aguardando_usuario"`.
 
 ## 4. Diretor — revisão das mídias
 - Veja cada imagem com `creative_get_generations`, até 4 por chamada. Aplique o checklist de design: consistência do personagem, pele de fruta, 9:16, área de legenda livre, emoção certa.
@@ -76,14 +78,19 @@ Para cada personagem, e depois para cada cena:
      - Varie o movimento entre cenas seguidas.
    - Marque em `cenas[n].video.status` qual opção foi usada (`elevenlabs`, `wan`, `parallax`).
 2. **Música:** `creative_add_flow_node(node_type="music", model_id="eleven_music_v2_5", prompt=<clima da trilha>, model_parameters={"duration_seconds": <duração total>, "instrumental": true})`. Depois rode o nó com `generations_count=1`.
-3. **Download:** escreva `downloads.json` (lista de `{url, arquivo}`) com tudo que tem `status: ok`. Depois rode:
+3. **Download:** escreva `downloads.json` (lista de `{url, arquivo}`) com as imagens, clipes e música que têm `status: ok`. Depois rode:
    `python3 .claude/skills/drama-das-frutas/scripts/baixar_assets.py producoes/<episodio>/downloads.json`
    As URLs são assinadas e expiram. Se der erro 403, pegue as URLs de novo com `creative_get_generations`.
-4. **Montagem:** escreva `montagem.json` no **modo cenas** e rode o script de montagem:
+4. **Prévia (sem voz):** monte `montagem.json` no modo cenas **sem** `audio`. O script estima a duração de cada cena pelo texto (cerca de 2,5 palavras/s) e gera `previa.mp4`, com legenda e música:
    ```json
-   {"saida": "final.mp4", "musica": "assets/musica.mp3", "volume_musica": 0.12,
-    "cenas": [{"visual": "assets/cena01.mp4 ou .png", "audio": "assets/narr01.mp3",
-               "legenda": "Ele achava que era só uma *mancha*", "mov": "push_in"}]}
+   {"saida": "previa.mp4", "musica": "assets/musica.mp3", "volume_musica": 0.12,
+    "cenas": [{"visual": "assets/cena01.png", "legenda": "Ele achava que era só uma *mancha*", "mov": "push_in"}]}
    ```
    `python3 .claude/skills/drama-das-frutas/scripts/montar_video.py producoes/<episodio>/montagem.json`
-5. **Conferência:** extraia 3 frames com `ffmpeg -ss <t> -frames:v 1` e olhe. Verifique se a legenda está visível, se o formato é 1080x1920 e se a duração total está certa. Grave `final` em `producao.json`.
+   Entregue a prévia junto com o `roteiro-de-gravacao.md` e **pare**, com o status `aguardando_narracao`.
+5. **Final (quando o usuário enviar a voz):** copie os arquivos enviados (os uploads do chat aparecem em `/root/.claude/uploads/…`) para `assets/`. Se não forem mp3, converta com `ffmpeg -i <arquivo> assets/narrNN.mp3`. Depois:
+   - **Um arquivo por cena:** coloque `"audio": "assets/narrNN.mp3"` em cada cena. A duração da cena acompanha o áudio.
+   - **Arquivo único:** coloque `"narracao_completa": "assets/narracao.mp3"` no topo. O tempo é dividido entre as cenas pela quantidade de palavras de cada legenda.
+   - Rode o script de novo com `"saida": "final.mp4"`.
+   - Se a voz tiver ruído, use antes `ffmpeg -af "highpass=f=80,afftdn,loudnorm=I=-16"`.
+6. **Conferência:** extraia 3 frames com `ffmpeg -ss <t> -frames:v 1` e olhe. Verifique se a legenda está visível, se o formato é 1080x1920 e se a duração total está certa. Grave `final` em `producao.json`.
