@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Monta o vídeo final do Drama das Frutas a partir de montagem.json.
+
+Uso: python3 montar_video.py producoes/<episodio>/montagem.json
+
+- Normaliza cada clipe (vídeo ou imagem) para 1080x1920, 30 fps.
+- Imagens com "zoom": true ganham zoom lento (Ken Burns).
+- Concatena, mistura narração + música (música abaixada) e queima as
+  legendas no estilo da série (branco, contorno preto, palavra-chave amarela).
+"""
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+W, H, FPS = 1080, 1920, 30
+AMARELO_ASS = "&H0000D4FF&"  # #FFD400 em BGR
+IMG_EXT = {".png", ".jpg", ".jpeg", ".webp"}
+
+
+def run(cmd):
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit(f"ffmpeg falhou:\n{' '.join(map(str, cmd))}\n{r.stderr[-2000:]}")
+
+
+def duracao(arquivo):
+    r = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=nw=1:nk=1", str(arquivo)],
+        capture_output=True, text=True)
+    return float(r.stdout.strip() or 0)
+
+
+def fonte():
+    for nome in ("Anton", "Bebas Neue", "Impact", "Montserrat Black", "DejaVu Sans"):
+        r = subprocess.run(["fc-list", nome], capture_output=True, text=True)
+        if r.stdout.strip():
+            return nome
+    return "Sans"
+
+
+def normalizar(clipe, base, saida):
+    arq = base / clipe["arquivo"]
+    if not arq.exists():
+        sys.exit(f"Clipe não encontrado: {arq}")
+    dur = float(clipe.get("duracao") or duracao(arq) or 5)
+    enquadra = (f"scale={W}:{H}:force_original_aspect_ratio=increase,"
+                f"crop={W}:{H},setsar=1,fps={FPS},format=yuv420p")
+    if arq.suffix.lower() in IMG_EXT:
+        frames = int(dur * FPS)
+        if clipe.get("zoom", True):
+            vf = (f"scale={W*2}:{H*2}:force_original_aspect_ratio=increase,crop={W*2}:{H*2},"
+                  f"zoompan=z='min(zoom+0.0008,1.12)':d={frames}"
+                  f":x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={W}x{H}:fps={FPS},"
+                  "setsar=1,format=yuv420p")
+        else:
+            vf = enquadra
+        cmd = ["ffmpeg", "-y", "-loop", "1", "-i", arq, "-t", f"{dur}", "-vf", vf]
+    else:
+        cmd = ["ffmpeg", "-y", "-stream_loop", "-1", "-i", arq, "-t", f"{dur}",
+               "-vf", enquadra]
+    run(cmd + ["-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", saida])
+    return dur
+
+
+def srt_para_ass(srt, ass, nome_fonte):
+    txt = Path(srt).read_text(encoding="utf-8-sig")
+    eventos = []
+    for bloco in re.split(r"\n\s*\n", txt.strip()):
+        linhas = bloco.strip().splitlines()
+        tempo = next((l for l in linhas if "-->" in l), None)
+        if not tempo:
+            continue
+        ini, fim = [t.strip() for t in tempo.split("-->")]
+        texto = " ".join(linhas[linhas.index(tempo) + 1:]).upper()
+        texto = re.sub(r'<FONT COLOR="?#?FFD400"?>(.*?)</FONT>',
+                       lambda m: "{\\c" + AMARELO_ASS + "}" + m.group(1) + "{\\c&H00FFFFFF&}",
+                       texto, flags=re.I)
+        texto = re.sub(r"\*(.+?)\*",
+                       lambda m: "{\\c" + AMARELO_ASS + "}" + m.group(1) + "{\\c&H00FFFFFF&}",
+                       texto)
+        texto = re.sub(r"<[^>]+>", "", texto)
+
+        def conv(t):
+            h, m, rest = t.replace(",", ".").split(":")
+            s = float(rest)
+            return f"{int(h)}:{int(m):02d}:{s:05.2f}"
+
+        # pop-in: começa em 80% e cresce para 100%
+        eventos.append(
+            f"Dialogue: 0,{conv(ini)},{conv(fim)},Drama,,0,0,0,,"
+            "{\\fscx80\\fscy80\\t(0,90,\\fscx100\\fscy100)}" + texto)
+    cabecalho = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {W}
+PlayResY: {H}
+WrapStyle: 0
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Drama,{nome_fonte},92,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,7,3,2,80,80,620,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    Path(ass).write_text(cabecalho + "\n".join(eventos) + "\n", encoding="utf-8")
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    cfg_path = Path(sys.argv[1]).resolve()
+    base = cfg_path.parent
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    if not shutil.which("ffmpeg"):
+        sys.exit("ffmpeg não encontrado.")
+
+    tmp = Path(tempfile.mkdtemp(prefix="montagem-"))
+    partes, total = [], 0.0
+    for i, clipe in enumerate(cfg["clipes"]):
+        p = tmp / f"p{i:03d}.mp4"
+        total += normalizar(clipe, base, p)
+        partes.append(p)
+        print(f"clipe {i+1}/{len(cfg['clipes'])} ok")
+
+    lista = tmp / "lista.txt"
+    lista.write_text("".join(f"file '{p}'\n" for p in partes))
+    video = tmp / "video.mp4"
+    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lista, "-c", "copy", video])
+
+    entradas = ["-i", video]
+    filtros, mix = [], []
+    idx = 1
+    if cfg.get("narracao"):
+        entradas += ["-i", base / cfg["narracao"]]
+        filtros.append(f"[{idx}:a]aresample=48000,volume=1.0[narr]")
+        mix.append("[narr]")
+        idx += 1
+    if cfg.get("musica"):
+        vol = cfg.get("volume_musica", 0.15)
+        entradas += ["-stream_loop", "-1", "-i", base / cfg["musica"]]
+        filtros.append(f"[{idx}:a]aresample=48000,volume={vol},"
+                       f"afade=t=out:st={max(total-1.5,0)}:d=1.5[mus]")
+        mix.append("[mus]")
+        idx += 1
+
+    vf = "null"
+    if cfg.get("legendas"):
+        ass = tmp / "legendas.ass"
+        srt_para_ass(base / cfg["legendas"], ass, fonte())
+        vf = f"ass={ass}"
+    filtros.insert(0, f"[0:v]{vf}[v]")
+
+    mapa = ["-map", "[v]"]
+    if mix:
+        filtros.append(f"{''.join(mix)}amix=inputs={len(mix)}:duration=longest:normalize=0,"
+                       "alimiter=limit=0.95[a]")
+        mapa += ["-map", "[a]", "-c:a", "aac", "-b:a", "192k"]
+
+    saida = base / cfg.get("saida", "final.mp4")
+    run(["ffmpeg", "-y", *entradas, "-filter_complex", ";".join(filtros), *mapa,
+         "-t", f"{total}", "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+         "-pix_fmt", "yuv420p", "-movflags", "+faststart", saida])
+    shutil.rmtree(tmp, ignore_errors=True)
+    print(f"Pronto: {saida} ({total:.1f}s)")
+
+
+if __name__ == "__main__":
+    main()
