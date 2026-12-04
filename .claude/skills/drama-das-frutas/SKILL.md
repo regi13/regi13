@@ -69,6 +69,9 @@ Só gere mídia se o usuário pedir ("gera", "produz", "faz o vídeo"). Antes, d
 
 Com o conector **ElevenLabs** disponível:
 1. Crie um flow (`creative_create_flow`) e use o mesmo `flow_id` em tudo.
+   - **Formato 9:16 é um parâmetro, não um texto do prompt.** Os modelos ignoram "9:16" escrito no prompt; o padrão é 16:9. Antes de rodar cada nó de imagem, chame `creative_get_model_schema` e depois `creative_update_node` com `aspect_ratio: "9:16"`. Só então rode o nó com `creative_run_flow_nodes`. Testado com `gpt-image-2.5-sunburst`.
+   - **Geração de vídeo exige plano pago no ElevenLabs.** Se o plano não permitir, entregue as imagens e os prompts de animação para o usuário animar em Kling, Hailuo ou Veo.
+   - **Para baixar arquivos para `assets/`, peça permissão ao usuário.** O download por URL assinada pode ser bloqueado pela permissão automática da sessão. Sem download, o usuário baixa pelo link do flow.
 2. **Personagens primeiro:** gere a imagem de referência de cada personagem (`creative_generate_image`) com o prompt da ficha. Mostre ao usuário e fixe a escolhida.
 3. **Cenas:** gere cada imagem de cena usando a referência do personagem (`creative_edit_image` com `connect_from` na referência, para manter a consistência), sempre em 9:16.
 4. **Animação:** use `creative_generate_video` com a imagem da cena e o prompt de animação do Designer. Antes de vídeos longos, confirme com o usuário.
