@@ -8,7 +8,9 @@ Uso: python3 montar_video.py producoes/<episodio>/montagem.json
 - Concatena, mistura narração + música (música abaixada) e queima as
   legendas no estilo da série (branco, contorno preto, palavra-chave amarela).
 """
+import difflib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -120,34 +122,135 @@ def fmt_srt(t):
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
-def preparar_cenas(cfg, base, tmp):
-    """Modo automático: cada cena = visual + áudio de narração + texto da legenda.
+_WHISPER = None
 
-    A duração da cena é a do áudio + respiro; as legendas são fatiadas em
-    blocos de até 3 palavras distribuídos pelo tempo da fala. Palavras entre
-    *asteriscos* ficam amarelas.
+
+def _norm(w):
+    return re.sub(r"[^\w]", "", w.lower())
+
+
+def palavras_whisper(arquivo):
+    """Tempos de cada palavra falada (Whisper, CPU). None se indisponível."""
+    global _WHISPER
+    try:
+        import numpy as np
+        os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+        from faster_whisper import WhisperModel
+    except ImportError:
+        return None
+    if _WHISPER is None:
+        _WHISPER = WhisperModel("small", device="cpu", compute_type="int8")
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(arquivo), "-f", "f32le",
+                          "-ac", "1", "-ar", "16000", "-"], capture_output=True).stdout
+    segs, _ = _WHISPER.transcribe(np.frombuffer(raw, np.float32), language="pt",
+                                  word_timestamps=True)
+    return [(w.start, w.end, _norm(w.word)) for sg in segs for w in sg.words]
+
+
+def alinhar(palavras, falado, inicio, fim):
+    """Dá (início, fim) a cada palavra da legenda usando os tempos do Whisper.
+    Palavras não reconhecidas são interpoladas entre as vizinhas."""
+    n = len(palavras)
+    tempos = [None] * n
+    if falado:
+        sm = difflib.SequenceMatcher(a=[_norm(p) for p in palavras], b=[w[2] for w in falado],
+                                     autojunk=False)
+        for blk in sm.get_matching_blocks():
+            for k in range(blk.size):
+                ws = falado[blk.b + k]
+                tempos[blk.a + k] = (ws[0], ws[1])
+    # interpola lacunas
+    i = 0
+    while i < n:
+        if tempos[i] is None:
+            j = i
+            while j < n and tempos[j] is None:
+                j += 1
+            ini = tempos[i - 1][1] if i > 0 else inicio
+            fi = tempos[j][0] if j < n else fim
+            passo = max(fi - ini, 0.01) / (j - i)
+            for k in range(i, j):
+                tempos[k] = (ini + passo * (k - i), ini + passo * (k - i + 1))
+            i = j
+        else:
+            i += 1
+    return tempos
+
+
+def blocos_legenda(palavras, tempos, desloc):
+    """Agrupa em blocos de até 3 palavras; quebra também em pausas longas."""
+    out, atual = [], []
+    for k, (p, (a, b)) in enumerate(zip(palavras, tempos)):
+        if atual and (len(atual) == 3 or a - tempos[k - 1][1] > 0.45):
+            out.append(atual)
+            atual = []
+        atual.append((p, a, b))
+    if atual:
+        out.append(atual)
+    res = []
+    for i, bl in enumerate(out):
+        ini = bl[0][1] + desloc
+        fim = (out[i + 1][0][1] if i + 1 < len(out) and out[i + 1][0][1] - bl[-1][2] < 0.6
+               else bl[-1][2] + 0.25) + desloc
+        res.append((ini, fim, " ".join(x[0] for x in bl)))
+    return res
+
+
+def preparar_cenas(cfg, base, tmp):
+    """Modo automático: cada cena = visual + narração + texto da legenda.
+
+    Com áudio, o Whisper acha o tempo real de cada palavra: a legenda acompanha
+    a voz e, no arquivo único, cada cena começa quando a fala dela começa.
+    Sem áudio (prévia), o tempo é estimado em ~2,5 palavras/s.
+    Palavras entre *asteriscos* ficam amarelas.
     """
     respiro = float(cfg.get("respiro", 0.35))
     vel = float(cfg.get("palavras_por_segundo", 2.5))
     cenas = cfg["cenas"]
-    nwords = [max(len(re.sub(r"\[[^\]]*\]", "", c.get("legenda") or "").split()), 1) for c in cenas]
+    textos = [re.sub(r"[\[(][^\])]*[\])]", "", c.get("legenda") or "").split() for c in cenas]
     completa = cfg.get("narracao_completa")
+    srt, durs = [], []
+
     if completa:
-        # um áudio só com a narração inteira: divide o tempo pelas palavras de cada cena
         total = duracao(base / completa)
-        falas = [total * n / sum(nwords) for n in nwords]
+        todas = [p for t_ in textos for p in t_]
+        tempos = alinhar(todas, palavras_whisper(base / completa), 0.0, total)
+        # início de cada cena = início da primeira palavra dela
+        inicios, k = [], 0
+        for t_ in textos:
+            inicios.append(tempos[k][0] if t_ and k < len(tempos) else (inicios[-1] if inicios else 0))
+            k += len(t_)
+        inicios[0] = 0.0
+        for i in range(len(cenas)):
+            fim = inicios[i + 1] if i + 1 < len(cenas) else total
+            durs.append(max(fim - inicios[i], 0.8))
+        k = 0
+        for t_ in textos:  # blocos nunca atravessam a troca de cena
+            if t_:
+                srt += blocos_legenda(t_, tempos[k:k + len(t_)], 0.0)
+            k += len(t_)
     else:
-        falas = []
-        for c, n in zip(cenas, nwords):
+        t = 0.0
+        for c, t_ in zip(cenas, textos):
             if c.get("audio"):
-                falas.append(duracao(base / c["audio"]))
-            else:  # prévia sem voz: tempo estimado da fala
-                falas.append(n / vel)
-    clipes, audios, srt, t = [], [], [], 0.0
+                fala = duracao(base / c["audio"])
+                tempos = alinhar(t_, palavras_whisper(base / c["audio"]), 0.0, fala) if t_ else []
+            else:
+                fala = max(len(t_), 1) / vel
+                tempos = alinhar(t_, None, 0.0, fala) if t_ else []
+            dur = float(c.get("duracao") or (fala + respiro))
+            if t_:
+                srt += blocos_legenda(t_, tempos, t)
+            durs.append(dur)
+            t += dur
+
+    srt.sort()
+    srt = [(a, min(b, srt[i + 1][0]) if i + 1 < len(srt) else b, txt)
+           for i, (a, b, txt) in enumerate(srt)]
+
+    clipes, audios = [], []
     for i, cena in enumerate(cenas):
-        audio = None if completa else cena.get("audio")
-        fala = falas[i]
-        dur = float(cena.get("duracao") or (fala if completa else fala + respiro) or 4)
+        dur = durs[i]
         visual = cena["visual"]
         if Path(visual).suffix.lower() in IMG_EXT and cena.get("mov", "push_in") != "zoom":
             # imagem estática -> parallax 2.5D (profundidade por IA, gratuito)
@@ -162,26 +265,17 @@ def preparar_cenas(cfg, base, tmp):
             run(cmd)
             visual = str(animado)
         clipes.append({"arquivo": visual, "duracao": dur, "zoom": cena.get("zoom", True)})
-        if audio:
-            # áudio da cena preenchido com silêncio até a duração da cena
+        if not completa:
             a = tmp / f"a{i:03d}.wav"
-            run(["ffmpeg", "-y", "-i", base / audio, "-af", f"apad=whole_dur={dur}",
-                 "-t", f"{dur}", "-ar", "48000", "-ac", "2", a])
-        else:
-            a = tmp / f"a{i:03d}.wav"
-            run(["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
-                 "-t", f"{dur}", a])
-        audios.append(a)
-        palavras = (cena.get("legenda") or "").split()
-        if palavras:
-            blocos = [palavras[j:j + 3] for j in range(0, len(palavras), 3)]
-            janela = (fala or dur) / len(palavras)
-            ini = t
-            for b in blocos:
-                fim = ini + janela * len(b)
-                srt.append((ini, fim, " ".join(b)))
-                ini = fim
-        t += dur
+            if cena.get("audio"):
+                run(["ffmpeg", "-y", "-i", base / cena["audio"], "-af", f"apad=whole_dur={dur}",
+                     "-t", f"{dur}", "-ar", "48000", "-ac", "2", a])
+            else:
+                run(["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+                     "-t", f"{dur}", a])
+            audios.append(a)
+
+    t = sum(durs)
     narr = tmp / "narracao.wav"
     if completa:
         run(["ffmpeg", "-y", "-i", base / completa, "-af", f"apad=whole_dur={t}", "-t", f"{t}",
@@ -194,8 +288,8 @@ def preparar_cenas(cfg, base, tmp):
     srt_path.write_text("\n".join(
         f"{n}\n{fmt_srt(a)} --> {fmt_srt(b)}\n{txt}\n" for n, (a, b, txt) in enumerate(srt, 1)),
         encoding="utf-8")
-    cfg = dict(cfg, clipes=clipes, narracao=str(narr), legendas=str(srt_path) if srt else None)
-    return cfg
+    (base / "legendas.srt").write_text(srt_path.read_text(encoding="utf-8"), encoding="utf-8")
+    return dict(cfg, clipes=clipes, narracao=str(narr), legendas=str(srt_path) if srt else None)
 
 
 def main():

@@ -90,7 +90,8 @@ Para cada personagem, e depois para cada cena:
    Entregue a prévia junto com o `roteiro-de-gravacao.md` e **pare**, com o status `aguardando_narracao`.
 5. **Final (quando o usuário enviar a voz):** copie os arquivos enviados (os uploads do chat aparecem em `/root/.claude/uploads/…`) para `assets/`. Se não forem mp3, converta com `ffmpeg -i <arquivo> assets/narrNN.mp3`. Depois:
    - **Um arquivo por cena:** coloque `"audio": "assets/narrNN.mp3"` em cada cena. A duração da cena acompanha o áudio.
-   - **Arquivo único:** coloque `"narracao_completa": "assets/narracao.mp3"` no topo. O tempo é dividido entre as cenas pela quantidade de palavras de cada legenda.
+   - **Arquivo único:** coloque `"narracao_completa": "assets/narracao.mp3"` no topo. O **Whisper** acha o tempo real de cada palavra, e cada cena começa no instante em que a fala dela começa.
+   - Nos dois casos, a legenda acompanha a voz palavra por palavra (Whisper, roda em CPU). O texto da legenda pode ter pequenas diferenças da fala, porque o alinhamento tolera isso. O script grava `legendas.srt` na pasta do episódio.
    - Rode o script de novo com `"saida": "final.mp4"`.
    - Se a voz tiver ruído, use antes `ffmpeg -af "highpass=f=80,afftdn,loudnorm=I=-16"`.
 6. **Conferência:** extraia 3 frames com `ffmpeg -ss <t> -frames:v 1` e olhe. Verifique se a legenda está visível, se o formato é 1080x1920 e se a duração total está certa. Grave `final` em `producao.json`.
